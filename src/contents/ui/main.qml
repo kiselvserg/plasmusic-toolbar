@@ -36,14 +36,25 @@ PlasmoidItem {
 
     Player {
         id: player
-        sourceIdentity: {
+        sourceIdentities: {
             if (!plasmoid.configuration.choosePlayerAutomatically) {
-                return plasmoid.configuration.preferredPlayerIdentity
+                let identities = plasmoid.configuration.preferredPlayerIdentities;
+                if (!identities) {
+                    identities = plasmoid.configuration.preferredPlayerIdentity;
+                }
+                if (identities) {
+                    try {
+                        const parsed = JSON.parse(identities);
+                        return Array.isArray(parsed) ? parsed : [identities];
+                    } catch(e) {
+                        return [identities];
+                    }
+                }
             }
+            return [];
         }
         onReadyChanged: {
             Plasmoid.status = (showWhenNoMedia || player.ready) ? PlasmaCore.Types.ActiveStatus : PlasmaCore.Types.HiddenStatus
-            console.debug(`Player ready changed: ${player.ready} -> plasmoid status changed: ${Plasmoid.status}`)
         }
 
     }

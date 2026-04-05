@@ -18,8 +18,14 @@
         <entry name="choosePlayerAutomatically" type="Bool">
             <default>true</default>
         </entry>
+        <entry name="preferredPlayerIdentities" type="String">
+            <default>[]</default>
+        </entry>
         <entry name="preferredPlayerIdentity" type="String">
             <default></default>
+        </entry>
+        <entry name="knownPlayerIdentities" type="String">
+            <default>[]</default>
         </entry>
         <entry name="maxSongWidthInPanel" type="Int">
             <default>200</default>

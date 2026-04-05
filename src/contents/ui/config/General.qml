@@ -11,12 +11,21 @@ KCM.SimpleKCM {
     id: generalConfigPage
 
     property alias cfg_choosePlayerAutomatically: choosePlayerAutomatically.checked
-    property var cfg_preferredPlayerIdentity
+    property alias cfg_preferredPlayerIdentities: _preferredField.text
+    property alias cfg_knownPlayerIdentities: _knownField.text
     property alias cfg_useCustomFont: customFontCheckbox.checked
     property alias cfg_customFont: fontDialog.fontChosen
     property alias cfg_volumeStep: volumeStepSpinbox.value
     property alias cfg_noMediaText: noMediaText.text
     property alias cfg_showWhenNoMedia: showWhenNoMedia.checked
+
+    TextField { id: _preferredField; visible: false; text: "[]" }
+    TextField { id: _knownField; visible: false; text: "[]" }
+
+    readonly property var _preferredList: {
+        try { return JSON.parse(cfg_preferredPlayerIdentities); }
+        catch(e) { return []; }
+    }
 
     Kirigami.FormLayout {
         id: form
@@ -52,35 +61,116 @@ KCM.SimpleKCM {
                 ButtonGroup.group: playerSourceRadio
             }
 
-            ComboBox {
+            Button {
+                id: playerSelectionButton
                 enabled: selectPreferredPlayer.checked
-                id: playerComboBox
-                model: sources
-                Component.onCompleted: {
-                    const preferredPlayerIndex = playerComboBox.find(cfg_preferredPlayerIdentity)
-                    playerComboBox.currentIndex = preferredPlayerIndex != -1 ? preferredPlayerIndex : 0
-                }
-                onCurrentValueChanged: {
-                    if (currentValue) {
-                        cfg_preferredPlayerIdentity = currentValue
+                text: {
+                    if (_preferredList.length === 0) {
+                        return i18n("Select players...");
                     }
+                    return _preferredList.join(", ");
+                }
+                Layout.fillWidth: true
+
+                onClicked: {
+                    playerDropdown.open();
                 }
             }
 
             Button {
                 enabled: selectPreferredPlayer.checked
-                icon.name: 'refreshstructure'
+                icon.name: 'view-refresh'
                 onClicked: {
-                    sources.reload(cfg_preferredPlayerIdentity)
-                    const preferredPlayerIndex = playerComboBox.find(cfg_preferredPlayerIdentity)
-                    playerComboBox.currentIndex = preferredPlayerIndex != -1 ? preferredPlayerIndex : 0
+                    sources.reload()
                 }
             }
 
             Kirigami.ContextualHelpButton {
                 toolTipText: i18n(
-                    "Always display information from the selected player, if it's not running the widget will be hidden. In the dropdown you can choose between all the players that are currently running, if you can't find the one you want, open the player application and reload the list with reload button."
+                    "Select one or more players to monitor. The widget will display information from the first available player in the list. If none of the selected players are running, the widget will use the multiplex source (automatically chosen from all available players)."
                 )
+            }
+        }
+
+        Popup {
+            id: playerDropdown
+            parent: Overlay.overlay
+            anchors.centerIn: Overlay.overlay
+            modal: false
+            padding: 0
+            implicitWidth: 300
+            implicitHeight: Math.min(400, playerListColumn.implicitHeight + Kirigami.Units.smallSpacing * 2)
+            clip: true
+            focus: true
+
+            background: Rectangle {
+                radius: Kirigami.Units.smallSpacing
+                color: Kirigami.Theme.backgroundColor
+                border.color: Kirigami.Theme.textColor
+                border.width: 1
+            }
+
+            Keys.onEscapePressed: playerDropdown.close()
+            Keys.onReturnPressed: playerDropdown.close()
+
+            onOpened: {
+                sources.reload();
+            }
+
+            Column {
+                id: playerListColumn
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.smallSpacing
+                spacing: 0
+
+                Repeater {
+                    id: playerRepeater
+                    model: sources.playerList
+
+                    ItemDelegate {
+                        width: playerDropdown.width - Kirigami.Units.smallSpacing * 2
+                        highlighted: _preferredList.includes(modelData)
+
+                        readonly property bool isChecked: _preferredList.includes(modelData)
+
+                        contentItem: RowLayout {
+                            spacing: Kirigami.Units.smallSpacing
+
+                            Label {
+                                text: modelData
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        onClicked: {
+                            let sel = _preferredList;
+                            let known = [];
+                            try { known = JSON.parse(cfg_knownPlayerIdentities); } catch(e) {}
+
+                            if (isChecked) {
+                                const idx = sel.indexOf(modelData);
+                                if (idx > -1) { sel.splice(idx, 1); }
+                            } else {
+                                if (!sel.includes(modelData)) { sel.push(modelData); }
+                                if (!known.includes(modelData)) {
+                                    known.push(modelData);
+                                    cfg_knownPlayerIdentities = JSON.stringify(known);
+                                }
+                            }
+                            cfg_preferredPlayerIdentities = JSON.stringify(sel);
+                            playerSelectionButton.text = sel.length > 0 ? sel.join(", ") : i18n("Select players...");
+                        }
+                    }
+                }
+
+                Label {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: playerRepeater.count === 0
+                    text: i18n("No players available")
+                    opacity: 0.5
+                    padding: Kirigami.Units.largeSpacing
+                }
             }
         }
 
@@ -156,24 +246,33 @@ KCM.SimpleKCM {
         }
     }
 
-    ListModel {
-        property var mpris2Model: Mpris.Mpris2Model {}
-
+    QtObject {
         id: sources
-        function reload(predefinedSource) {
-            sources.clear()
-            if (predefinedSource) {
-                sources.append({ "text": predefinedSource })
-            }
+        property var mpris2Model: Mpris.Mpris2Model {}
+        property var playerList: []
 
-            const CONTAINER_ROLE = Qt.UserRole + 1
+        function reload() {
+            let known = [];
+            try { known = JSON.parse(cfg_knownPlayerIdentities); } catch(e) {}
+
+            const CONTAINER_ROLE = Qt.UserRole + 1;
+            const available = [];
             for (var i = 1; i < mpris2Model.rowCount(); i++) {
-                const player = mpris2Model.data(mpris2Model.index(i, 0), CONTAINER_ROLE)
-                if (predefinedSource !== player.identity) {
-                    sources.append({ "text": player.identity })
+                const player = mpris2Model.data(mpris2Model.index(i, 0), CONTAINER_ROLE);
+                if (player && player.identity) {
+                    available.push(player.identity);
                 }
             }
+
+            const combined = known.slice();
+            for (let j = 0; j < available.length; j++) {
+                if (!combined.includes(available[j])) {
+                    combined.push(available[j]);
+                }
+            }
+            playerList = combined;
         }
-        Component.onCompleted: reload(cfg_preferredPlayerIdentity)
+
+        Component.onCompleted: reload()
     }
 }

@@ -2,39 +2,79 @@ import QtQuick 2.15
 import QtQml.Models 2.3
 import org.kde.plasma.private.mpris as Mpris
 
-QtObject {
+Item {
     id: root
+    visible: false
 
     property var mpris2Model: Mpris.Mpris2Model {
-        readonly property alias preferredSourceIdentity: root.sourceIdentity
+        onRowsInserted: Qt.callLater(root.selectBestPlayer)
+        onRowsRemoved: Qt.callLater(root.selectBestPlayer)
+    }
 
-        onRowsInserted: () => updatePlayerIndex(this)
-        onPreferredSourceIdentityChanged: () => updatePlayerIndex(this)
+    property var sourceIdentities: []
+    property bool isManualMode: false
+    onSourceIdentitiesChanged: {
+        isManualMode = sourceIdentities && sourceIdentities.length > 0;
+        Qt.callLater(root.selectBestPlayer);
+    }
 
-        function updatePlayerIndex(model) {
-            if (!preferredSourceIdentity) {
-                // Choose the multiplex source when no preferred source is set
-                model.currentIndex = 0;
-                return;
+    Timer {
+        id: playerCheckTimer
+        interval: 2000
+        running: root.isManualMode
+        repeat: true
+        onTriggered: root.selectBestPlayer()
+    }
+
+    function selectBestPlayer() {
+        const model = mpris2Model;
+        const CONTAINER_ROLE = Qt.UserRole + 1;
+        const pool = root.sourceIdentities;
+        const rowCount = model.rowCount();
+
+        if (rowCount === 0) {
+            return;
+        }
+
+        if (!root.isManualMode) {
+            return;
+        }
+
+        let bestIndex = -1;
+        let bestPriority = 0;
+
+        for (let i = 1; i < rowCount; i++) {
+            const player = model.data(model.index(i, 0), CONTAINER_ROLE);
+            if (!player || !pool.includes(player.identity)) {
+                continue;
             }
-
-            const CONTAINER_ROLE = Qt.UserRole + 1;
-            for (let i = 1; i < model.rowCount(); i++) {
-                const player = model.data(model.index(i, 0), CONTAINER_ROLE);
-                if (player.identity === preferredSourceIdentity) {
-                    model.currentIndex = i;
-                    return;
+            const priority = player.playbackStatus === Mpris.PlaybackStatus.Playing ? 2 :
+                             player.playbackStatus === Mpris.PlaybackStatus.Paused ? 1 : 0;
+            if (priority > bestPriority) {
+                bestIndex = i;
+                bestPriority = priority;
+                if (priority === 2) {
+                    break;
                 }
+            }
+        }
+
+        if (bestIndex > 0) {
+            if (model.currentIndex !== bestIndex) {
+                model.currentIndex = bestIndex;
             }
         }
     }
 
-    property var sourceIdentity: null
     readonly property bool ready: {
-        if (!mpris2Model.currentPlayer) {
+        const player = mpris2Model.currentPlayer;
+        if (!player) {
             return false;
         }
-        return mpris2Model.currentPlayer.identity === sourceIdentity || !sourceIdentity;
+        if (!root.isManualMode) {
+            return true;
+        }
+        return sourceIdentities.includes(player.identity);
     }
 
     readonly property string artists: ready ? mpris2Model.currentPlayer.artist : ""
@@ -56,9 +96,6 @@ QtObject {
     readonly property bool canSeek: ready ? mpris2Model.currentPlayer.canSeek : false
     readonly property bool canRaise: ready ? mpris2Model.currentPlayer.canRaise : false
 
-    // To know whether Shuffle and Loop can be changed we have to check if the property is defined,
-    // unlike the other commands, LoopStatus and Shuffle hasn't a specific propety such as
-    // CanPause, CanSeek, etc.
     readonly property bool canChangeShuffle: ready ? mpris2Model.currentPlayer.shuffle != undefined : false
     readonly property bool canChangeLoopStatus: ready ? mpris2Model.currentPlayer.loopStatus != undefined : false
 
