@@ -17,6 +17,9 @@ PlasMusic Toolbar is a widget for KDE Plasma 6 that shows currently playing song
 
 ## Features
 
+### Multiple playback sources selection
+- This branch “**feature/multiple-playback-sources**” contains the implementation of multiple playback source selection with automatic switching to the active player from a user-defined pool.
+
 ### 🎵 Now Playing Song
 - Show the currently playing song's title and artist in the KDE panel
 
